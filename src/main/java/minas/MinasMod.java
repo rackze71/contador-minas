@@ -256,6 +256,8 @@ public class MinasMod implements ClientModInitializer {
         mc.setScreen(new MenuMinas.Ficha(z, true));
     }
 
+    static void borrar(Zona z) { zonas.remove(z); guardar(); }
+
     static String libre() {
         for (int n = 1; ; n++) {
             String s = "Mina " + n;
