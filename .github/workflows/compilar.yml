@@ -5,6 +5,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Usar la version nueva
+        run: |
+          for z in minasclient-v3*.zip; do if [ -f "$z" ]; then unzip -o "$z"; fi; done
+          nuevo=$(grep -rl "Mover HUD" --include=MenuMinas.java . | head -n 1)
+          if [ -z "$nuevo" ]; then echo "NO SE SUBIO LA VERSION NUEVA"; exit 1; fi
+          origen=$(dirname "$nuevo")
+          mkdir -p src/main/java/minas
+          if [ "$origen" != "./src/main/java/minas" ]; then cp "$origen"/*.java src/main/java/minas/; fi
+          sed -i "s/^version = .*/version = '3.0.0'/" build.gradle
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -15,5 +24,5 @@ jobs:
       - run: gradle build
       - uses: actions/upload-artifact@v4
         with:
-          name: contador-minas-jar
+          name: minasclient-v3
           path: build/libs/*.jar
