@@ -19,6 +19,8 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -32,24 +34,27 @@ import java.util.*;
 
 public class MinasMod implements ClientModInitializer {
     static final Path DIR = FabricLoader.getInstance().getConfigDir();
-    static List<Zona> zonas = new ArrayList<>();
-    static Set<String> activos = new LinkedHashSet<>(List.of("Tras paredes", "Info", "Armadura", "Modulos",
-            "Contadores", "Sonido", "Diamante", "Esmeralda", "Oro", "Hierro", "Redstone", "Lapis", "Cobre", "Debris"));
-    static int paso, fovNormal;
-    static boolean luz;
-    static BlockPos p1, p2;
+    static final EquipmentSlot[] ARMADURA = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
 
-    static class Estado {
-        Zona zona; BlockPos pos;
-        boolean presente, medible; long picado;
+    static class Config {
+        Set<String> activos = new LinkedHashSet<>(List.of("Tras paredes", "Info", "Armadura", "Modulos", "Contadores",
+                "Sonido", "Teclas", "Efectos", "Contador PvP", "Alertas", "Puntos", "Punto muerte",
+                "Diamante", "Esmeralda", "Oro", "Hierro", "Redstone", "Lapis", "Cobre", "Debris"));
+        Map<String, int[]> hud = new HashMap<>();
     }
-    static final Map<String, Estado> estados = new LinkedHashMap<>();
+    static Config cfg = new Config();
+    static List<Zona> zonas = new ArrayList<>();
+    static int paso, fovNormal;
+    static boolean luz, muerto;
+    static BlockPos p1, p2;
+    static String alerta;
+    private static Object mundo;
     private int tick;
 
-    static boolean on(String m) { return activos.contains(m); }
+    static boolean on(String m) { return cfg.activos.contains(m); }
 
     static void cambiar(String m) {
-        if (!activos.remove(m)) activos.add(m);
+        if (!cfg.activos.remove(m)) cfg.activos.add(m);
         Esp.reiniciar();
         guardar();
     }
@@ -67,8 +72,8 @@ public class MinasMod implements ClientModInitializer {
         KeyMapping cancelar = tecla("cancelar", GLFW.GLFW_KEY_BACKSPACE);
         KeyMapping esp = tecla("blockesp", GLFW.GLFW_KEY_X);
         KeyMapping zoom = tecla("zoom", GLFW.GLFW_KEY_C);
+        KeyMapping punto = tecla("punto", GLFW.GLFW_KEY_B);
 
-        // Al seleccionar, el clic derecho solo marca la esquina
         ClientTickEvents.START_CLIENT_TICK.register(mc -> {
             if (paso == 0 || mc.player == null || mc.screen != null) return;
             boolean clic = false;
@@ -83,19 +88,22 @@ public class MinasMod implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             while (menu.consumeClick()) mc.setScreen(new MenuMinas());
             while (esp.consumeClick()) cambiar("BlockESP");
-            boolean enter = false, borrar = false;
+            boolean enter = false, borrar = false, marca = false;
             while (ok.consumeClick()) enter = true;
             while (cancelar.consumeClick()) borrar = true;
+            while (punto.consumeClick()) marca = true;
             if (mc.level == null || mc.player == null) return;
+            if (mc.level != mundo) { mundo = mc.level; zonas.forEach(Zona::olvidar); Esp.reiniciar(); }
+            if (marca) marcar(mc);
             if (borrar) paso = 0;
             if (enter && paso == 1 && p1 != null) paso = 2;
             else if (enter && paso == 2 && p2 != null) { paso = 0; mc.setScreen(new MenuMinas.Nueva()); }
             jugador(mc, zoom.isDown());
             if (++tick % 5 == 0) escanear(mc);
+            if (tick % 20 == 0) preaviso(mc);
             if (on("BlockESP")) Esp.tick(mc);
         });
 
-        // Las cajas se crean durante el tick del mundo
         ClientTickEvents.END_WORLD_TICK.register(world -> {
             Minecraft mc = Minecraft.getInstance();
             if (mc.player == null) return;
@@ -108,15 +116,15 @@ public class MinasMod implements ClientModInitializer {
         });
 
         ClientPlayConnectionEvents.DISCONNECT.register((h, mc) -> {
-            estados.clear(); paso = 0; luz = false; Esp.reiniciar();
+            zonas.forEach(Zona::olvidar); mundo = null; paso = 0; luz = false; alerta = null; Esp.reiniciar();
         });
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("contadorminas", "hud"), (g, delta) -> Hud.pintar(g));
     }
 
     static void jugador(Minecraft mc, boolean zoom) {
+        var p = mc.player;
         if (zoom && fovNormal == 0) { fovNormal = mc.options.fov().get(); mc.options.fov().set(30); }
         else if (!zoom && fovNormal != 0) { mc.options.fov().set(fovNormal); fovNormal = 0; }
-        var p = mc.player;
         if (on("Fullbright")) {
             var e = p.getEffect(MobEffects.NIGHT_VISION);
             if (e == null || e.getDuration() < 220)
@@ -125,13 +133,61 @@ public class MinasMod implements ClientModInitializer {
         } else if (luz) { p.removeEffect(MobEffects.NIGHT_VISION); luz = false; }
         if (on("AutoSprint") && mc.options.keyUp.isDown() && !p.isShiftKeyDown() && !p.horizontalCollision
                 && !p.isUsingItem() && p.getFoodData().getFoodLevel() > 6) p.setSprinting(true);
+        if (on("AutoTool") && mc.options.keyAttack.isDown() && mc.hitResult instanceof BlockHitResult h
+                && h.getType() == HitResult.Type.BLOCK) {
+            BlockState st = mc.level.getBlockState(h.getBlockPos());
+            var inv = p.getInventory();
+            int mejor = inv.getSelectedSlot();
+            for (int i = 0; i < 9; i++)
+                if (inv.getItem(i).getDestroySpeed(st) > inv.getItem(mejor).getDestroySpeed(st)) mejor = i;
+            inv.setSelectedSlot(mejor);
+        }
+        if (!p.isDeadOrDying()) muerto = false;
+        else if (!muerto) {
+            muerto = true;
+            if (on("Punto muerte")) {
+                String pre = claveAqui(mc) + "Muerte|";
+                cfg.activos.removeIf(s -> s.startsWith(pre));
+                cfg.activos.add(pre + p.blockPosition().asLong());
+                guardar();
+            }
+        }
+        String antes = alerta;
+        alerta = on("Alertas") ? peligro(mc) : null;
+        if (alerta != null && antes == null) p.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 1f, 1f);
     }
 
-    static String contador(Estado e) {
-        if (e.presente || e.picado == 0 || e.zona.segundos == 0) return null;
-        long pasado = (System.currentTimeMillis() - e.picado) / 1000;
-        int total = e.zona.segundos > 0 ? e.zona.segundos : e.zona.aprendido;
-        return total > 0 ? reloj(Math.max(0, total - pasado)) : "midiendo " + reloj(pasado);
+    static String peligro(Minecraft mc) {
+        float vida = mc.player.getHealth();
+        if (vida > 0 && vida <= 8) return "¡VIDA BAJA!";
+        for (EquipmentSlot s : ARMADURA) {
+            ItemStack it = mc.player.getItemBySlot(s);
+            if (it.isDamageableItem() && it.getDamageValue() > it.getMaxDamage() * 0.9) return "¡ARMADURA POR ROMPERSE!";
+        }
+        return null;
+    }
+
+    static String claveAqui(Minecraft mc) { return "wp:" + servidor(mc) + "|" + mc.level.dimension().identifier() + "|"; }
+
+    static List<String> puntos(Minecraft mc) {
+        String pre = claveAqui(mc);
+        return cfg.activos.stream().filter(s -> s.startsWith(pre)).toList();
+    }
+
+    static String nombrePunto(String s) { return s.split("\\|")[2]; }
+
+    static BlockPos posPunto(String s) { return BlockPos.of(Long.parseLong(s.substring(s.lastIndexOf('|') + 1))); }
+
+    // Marca donde estas; si ya hay un punto ahi, lo borra
+    static void marcar(Minecraft mc) {
+        BlockPos yo = mc.player.blockPosition();
+        for (String s : puntos(mc)) {
+            if (posPunto(s).distSqr(yo) < 9) { cfg.activos.remove(s); guardar(); avisar("Punto borrado"); return; }
+        }
+        int n = puntos(mc).size() + 1;
+        cfg.activos.add(claveAqui(mc) + "Punto " + n + "|" + yo.asLong());
+        guardar();
+        avisar("Punto " + n + " guardado");
     }
 
     static Iterable<BlockPos> bloquesDe(Zona z) {
@@ -140,37 +196,68 @@ public class MinasMod implements ClientModInitializer {
 
     static String id(BlockState st) { return BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString(); }
 
-    private void escanear(Minecraft mc) {
+    static int total(Zona z) { return z.segundos < 0 ? z.aprendido : z.segundos; }
+
+    static boolean cargada(Minecraft mc, Zona z) {
+        for (int cx = Math.min(z.x1, z.x2) >> 4; cx <= Math.max(z.x1, z.x2) >> 4; cx++)
+            for (int cz = Math.min(z.z1, z.z2) >> 4; cz <= Math.max(z.z1, z.z2) >> 4; cz++)
+                if (mc.level.getChunkSource().getChunkNow(cx, cz) == null) return false;
+        return true;
+    }
+
+    // El tiempo se cuenta de una aparicion a la siguiente
+    static void escanear(Minecraft mc) {
+        boolean cambio = false;
+        long ahora = System.currentTimeMillis();
         for (Zona z : zonas) {
-            if (!aqui(mc, z)) continue;
-            int nuevos = 0;
+            if (!aqui(mc, z) || !cargada(mc, z)) { z.olvidar(); continue; }
+            Set<Long> hay = new HashSet<>();
             for (BlockPos m : bloquesDe(z)) {
-                String clave = z.nombre + "@" + m.asLong();
-                Estado e = estados.get(clave);
-                if (mc.level.getChunkSource().getChunkNow(m.getX() >> 4, m.getZ() >> 4) == null) {
-                    if (e != null) { e.presente = false; e.medible = false; }
-                    continue;
-                }
                 BlockState st = mc.level.getBlockState(m);
-                boolean hay = !st.isAir() && !z.ignorados.contains(id(st));
-                if (hay && (e == null || !e.presente)) {
-                    if (e == null) {
-                        e = new Estado(); e.zona = z; e.pos = m.immutable();
-                        estados.put(clave, e);
+                if (!st.isAir() && !z.ignorados.contains(id(st))) hay.add(m.asLong());
+            }
+            for (long p : z.presentes) if (!hay.contains(p)) z.falta.put(p, ahora);
+            int nuevos = 0;
+            for (long p : hay) {
+                if (z.continuo && z.presentes.contains(p)) continue;
+                boolean aparecio = z.continuo && ahora - z.falta.getOrDefault(p, 0L) > 1500;
+                Long ancla = z.anclas.get(p);
+                if (aparecio) {
+                    if (ancla != null && z.segundos == -1 && z.exactas.contains(p)) {
+                        int s = (int) Math.round((ahora - ancla) / 1000.0);
+                        if (s >= 3) { z.aprendido = s; cambio = true; }
                     }
-                    if (z.segundos == -1 && e.picado > 0 && e.medible) {
-                        z.aprendido = (int) ((System.currentTimeMillis() - e.picado) / 1000);
-                        guardar();
-                    }
-                    e.presente = true; e.picado = 0; nuevos++;
-                } else if (!hay && e != null && e.presente) {
-                    e.presente = false; e.medible = true; e.picado = System.currentTimeMillis();
+                    z.exactas.add(p);
                 }
+                if (aparecio || !z.continuo) nuevos++;
+                if (aparecio || ancla == null) { z.anclas.put(p, ahora); cambio = true; }
             }
-            if (nuevos > 0) {
-                avisar("Hay bloque en " + z.nombre + " (" + nuevos + ")");
-                if (on("Sonido")) mc.player.playSound(SoundEvents.NOTE_BLOCK_PLING.value(), 1f, 1f);
+            z.presentes = hay;
+            z.continuo = true;
+            if (nuevos > 0) sonar(mc, z, nuevos);
+        }
+        if (cambio) guardar();
+    }
+
+    static void sonar(Minecraft mc, Zona z, int n) {
+        avisar((z.sonido == 1 ? "§6★ " : "") + "Hay bloque en " + z.nombre + " (" + n + ")");
+        if (!on("Sonido") || z.sonido == 2) return;
+        if (z.sonido == 1) mc.player.playSound(SoundEvents.PLAYER_LEVELUP, 1f, 1f);
+        else mc.player.playSound(SoundEvents.NOTE_BLOCK_PLING.value(), 1f, 1f);
+    }
+
+    // Las importantes avisan 10 s antes
+    static void preaviso(Minecraft mc) {
+        long ahora = System.currentTimeMillis();
+        for (Zona z : zonas) {
+            int t = total(z);
+            if (z.sonido != 1 || t <= 10 || !aqui(mc, z)) continue;
+            long falta = z.anclas.values().stream().mapToLong(a -> t - (ahora - a) / 1000 % t).min().orElse(t);
+            if (falta <= 10 && z.previo > 10) {
+                avisar("§6★ " + z.nombre + " en " + falta + " s");
+                if (on("Sonido")) mc.player.playSound(SoundEvents.NOTE_BLOCK_BELL.value(), 1f, 1f);
             }
+            z.previo = falta;
         }
     }
 
@@ -178,20 +265,33 @@ public class MinasMod implements ClientModInitializer {
 
     static void dibujar(Minecraft mc) {
         boolean tras = on("Tras paredes");
-        int n = 0;
-        for (Estado e : estados.values()) {
-            if (n > 200 || !aqui(mc, e.zona)) continue;
-            String t = contador(e);
-            if (!e.presente && t == null) continue;
-            int color = e.presente ? 0xFF55FF55 : 0xFFFFFF55;
-            encima(Gizmos.cuboid(e.pos, GizmoStyle.stroke(color)), tras);
-            if (t != null && on("Contadores")) encima(Gizmos.billboardText(t, Vec3.atCenterOf(e.pos),
-                    TextGizmo.Style.forColorAndCentered(color)), tras);
-            n++;
-        }
+        long ahora = System.currentTimeMillis();
+        Vec3 ojos = mc.player.getEyePosition().add(mc.player.getLookAngle());
         for (Zona z : zonas) {
-            if (aqui(mc, z)) encima(Gizmos.cuboid(AABB.encapsulatingFullBlocks(
-                    new BlockPos(z.x1, z.y1, z.z1), new BlockPos(z.x2, z.y2, z.z2)), GizmoStyle.stroke(0x80FFFFFF)), tras);
+            if (!aqui(mc, z)) continue;
+            encima(Gizmos.cuboid(AABB.encapsulatingFullBlocks(new BlockPos(z.x1, z.y1, z.z1),
+                    new BlockPos(z.x2, z.y2, z.z2)), GizmoStyle.stroke(0x80FFFFFF)), tras);
+            int total = total(z), n = 0;
+            for (var e : z.anclas.entrySet()) {
+                boolean hay = z.presentes.contains(e.getKey());
+                if (!hay && total <= 0 || n > 100) continue;
+                n++;
+                BlockPos b = BlockPos.of(e.getKey());
+                int color = !hay ? 0xFFFF8800 : z.sonido == 1 ? 0xFFFFD700 : 0xFF55FF55;
+                encima(Gizmos.cuboid(b, GizmoStyle.stroke(color, z.sonido == 1 ? 4f : 2f)), tras);
+                if (total > 0 && on("Contadores")) encima(Gizmos.billboardText(
+                        reloj(total - (ahora - e.getValue()) / 1000 % total), Vec3.atCenterOf(b),
+                        TextGizmo.Style.forColorAndCentered(color)), tras);
+                if (hay && on("Tracers")) Gizmos.line(ojos, Vec3.atCenterOf(b), color).setAlwaysOnTop();
+            }
+        }
+        if (on("Puntos")) for (String s : puntos(mc)) {
+            BlockPos b = posPunto(s);
+            double d = Math.sqrt(b.distSqr(mc.player.blockPosition()));
+            int color = nombrePunto(s).equals("Muerte") ? 0xFFFF5555 : 0xFFFF55FF;
+            Gizmos.cuboid(b, GizmoStyle.stroke(color)).setAlwaysOnTop();
+            Gizmos.billboardText(nombrePunto(s) + " " + (int) d + "m", Vec3.atCenterOf(b).add(0, 1, 0),
+                    TextGizmo.Style.forColorAndCentered(color).withScale((float) Math.max(0.4, d * 0.025))).setAlwaysOnTop();
         }
         if (paso > 0) {
             BlockPos m = mira(mc);
@@ -202,7 +302,6 @@ public class MinasMod implements ClientModInitializer {
         }
     }
 
-    // Alcance de 64 bloques; con Shift toma el hueco de al lado
     static BlockPos mira(Minecraft mc) {
         HitResult h = mc.player.pick(64, 1f, false);
         if (!(h instanceof BlockHitResult b) || h.getType() != HitResult.Type.BLOCK) return null;
@@ -213,16 +312,21 @@ public class MinasMod implements ClientModInitializer {
         var level = Minecraft.getInstance().level;
         for (BlockPos m : bloquesDe(z)) {
             BlockState st = level.getBlockState(m);
-            if (!st.isAir() && !z.ignorados.contains(id(st))) z.ignorados.add(id(st));
+            if (st.isAir()) continue;
+            if (!z.ignorados.contains(id(st))) z.ignorados.add(id(st));
+            z.anclas.remove(m.asLong());
         }
-        estados.values().removeIf(e -> e.zona == z);
+        z.olvidar();
         guardar();
     }
 
-    static void borrar(Zona z) {
-        zonas.remove(z);
-        estados.values().removeIf(e -> e.zona == z);
-        guardar();
+    static void borrar(Zona z) { zonas.remove(z); guardar(); }
+
+    static String libre() {
+        for (int n = 1; ; n++) {
+            String s = "Mina " + n;
+            if (zonas.stream().noneMatch(z -> z.nombre.equals(s))) return s;
+        }
     }
 
     static String servidor(Minecraft mc) {
@@ -249,16 +353,18 @@ public class MinasMod implements ClientModInitializer {
                 List<Zona> l = new Gson().fromJson(Files.readString(f), new TypeToken<List<Zona>>() {}.getType());
                 if (l != null) zonas = l;
             }
-            Path c = DIR.resolve("minasclient.json");
-            if (Files.exists(c)) activos = new LinkedHashSet<>(Arrays.asList(
-                    new Gson().fromJson(Files.readString(c), String[].class)));
+            Path c = DIR.resolve("minasclient2.json");
+            if (Files.exists(c)) {
+                Config leida = new Gson().fromJson(Files.readString(c), Config.class);
+                if (leida != null) cfg = leida;
+            }
         } catch (Exception e) { e.printStackTrace(); }
     }
 
     static void guardar() {
         try {
             Files.writeString(DIR.resolve("contadorminas.json"), new Gson().toJson(zonas));
-            Files.writeString(DIR.resolve("minasclient.json"), new Gson().toJson(activos));
+            Files.writeString(DIR.resolve("minasclient2.json"), new Gson().toJson(cfg));
         } catch (Exception e) { e.printStackTrace(); }
     }
 }
