@@ -3,6 +3,7 @@ package minas;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.util.Mth;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.Item;
@@ -61,14 +62,17 @@ public class Hud {
         if (alerta != null) g.drawCenteredString(mc.font, alerta, ancho / 2, alto / 2 - 30, 0xFFFF4444);
         if (on("Info")) {
             var yo = mc.getConnection() == null ? null : mc.getConnection().getPlayerInfo(mc.player.getUUID());
-            panel(g, "info", "MinasClient", 4, 4, List.of(
+            List<Fila> datos = new ArrayList<>(List.of(
                     f("XYZ " + texto(mc.player.blockPosition()) + " " + mc.player.getDirection().getName()),
                     f("FPS " + mc.getFps() + (yo == null ? "" : "  Ping " + yo.getLatency())),
                     f("Hora " + LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")))));
+            Extras.INFO.forEach((n, s) -> { if (on(n)) datos.add(f(s.get())); });
+            panel(g, "info", "MinasClient", 4, 4, datos);
         }
-        panel(g, "minas", "Minas", 4, 58, filasMinas(mc));
+        panel(g, "minas", "Minas", 4, 110, Minas.filas(mc));
         if (on("Modulos")) panel(g, "modulos", "Activos", ancho - 80, 4,
-                Stream.of("BlockESP", "Fullbright", "Tracers", "AutoSprint", "AutoTool")
+                Stream.of("BlockESP", "Fullbright", "Tracers", "AutoSprint", "AutoTool",
+                        "ItemESP", "AutoRespawn", "Sin lluvia", "Sin temblor")
                         .filter(MinasMod::on).map(Hud::f).toList());
         if (on("Efectos")) panel(g, "efectos", "Efectos", ancho - 110, 70, mc.player.getActiveEffects().stream()
                 .map(e -> f(e.getEffect().value().getDisplayName().getString() + " " + (e.getAmplifier() + 1) + "  "
@@ -82,36 +86,37 @@ public class Hud {
                         + "m  " + texto(posPunto(s)))).toList());
         if (on("Armadura")) armadura(g, mc);
         if (on("Teclas")) teclas(g, mc);
+        if (on("Brujula")) brujula(g, mc);
+        if (on("Inventario")) inventario(g, mc);
+        if (on("Mira")) cruceta(g, ancho / 2, alto / 2);
     }
 
-    private static List<Fila> filasMinas(Minecraft mc) {
-        List<Fila> filas = new ArrayList<>();
-        long ahora = System.currentTimeMillis();
-        for (Zona z : zonas) {
-            if (!aqui(mc, z)) continue;
-            int total = total(z);
-            filas.add(new Fila((z.sonido == 1 ? "★ " : "") + z.nombre + (total > 0 ? " [" + reloj(total) + "]" : "")
-                    + (z.continuo ? "  " + z.presentes.size() + " listo(s)" : "  (lejos)"),
-                    z.sonido == 1 ? 0xFFFFD700 : 0xFFFFFFFF, -1));
-            z.anclas.entrySet().stream()
-                    .filter(e -> z.segundos != 0 || z.presentes.contains(e.getKey()))
-                    .sorted(Comparator.comparingLong(
-                            e -> total > 0 ? total - (ahora - e.getValue()) / 1000 % total : -e.getValue()))
-                    .limit(4)
-                    .forEach(e -> filas.add(fila(z, total, e.getKey(), e.getValue(), ahora)));
+    private static void brujula(GuiGraphics g, Minecraft mc) {
+        int[] c = caja(g, "brujula", g.guiWidth() / 2 - 92, 2, 184, 14);
+        String[] r = {"S", "SO", "O", "NO", "N", "NE", "E", "SE"};
+        for (int i = 0; i < 8; i++) {
+            float d = Mth.wrapDegrees(i * 45 - mc.player.getYRot());
+            if (Math.abs(d) < 85) g.drawCenteredString(mc.font, r[i], c[0] + 92 + (int) d, c[1] + 3,
+                    r[i].length() == 1 ? 0xFFFFFFFF : 0xFF8888AA);
         }
-        return filas;
+        g.fill(c[0] + 91, c[1] + 11, c[0] + 93, c[1] + 14, 0xFF00E5FF);
     }
 
-    private static Fila fila(Zona z, int total, long pos, long ancla, long ahora) {
-        String lugar = texto(BlockPos.of(pos)) + "  ";
-        boolean hay = z.presentes.contains(pos);
-        int color = hay ? 0xFF55FF55 : 0xFFFFD166;
-        long pasado = (ahora - ancla) / 1000;
-        if (total <= 0) return new Fila(lugar + (z.segundos == 0 ? "LISTO" : "midiendo " + reloj(pasado)), color, -1);
-        boolean toca = z.continuo && !hay && pasado >= total;
-        String t = toca ? "ya toca" : (pasado >= total ? "~" : "") + reloj(total - pasado % total);
-        return new Fila(lugar + t + (hay ? " LISTO" : ""), color, toca ? 1 : pasado % total / (float) total);
+    private static void inventario(GuiGraphics g, Minecraft mc) {
+        int[] c = caja(g, "inventario", g.guiWidth() - 170, g.guiHeight() - 140, 168, 58);
+        for (int i = 9; i < 36; i++) {
+            ItemStack it = mc.player.getInventory().getItem(i);
+            int x = c[0] + 4 + (i % 9) * 18, y = c[1] + 2 + (i / 9 - 1) * 18;
+            g.renderItem(it, x, y);
+            g.renderItemDecorations(mc.font, it, x, y);
+        }
+    }
+
+    private static void cruceta(GuiGraphics g, int x, int y) {
+        g.fill(x - 6, y, x - 2, y + 1, 0xFF00E5FF);
+        g.fill(x + 3, y, x + 7, y + 1, 0xFF00E5FF);
+        g.fill(x, y - 6, x + 1, y - 2, 0xFF00E5FF);
+        g.fill(x, y + 3, x + 1, y + 7, 0xFF00E5FF);
     }
 
     private static int contar(Minecraft mc, Item item) {

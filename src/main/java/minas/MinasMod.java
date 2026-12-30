@@ -67,12 +67,14 @@ public class MinasMod implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         cargar();
+        if (cfg.activos.add("v4")) cfg.activos.addAll(List.of("Brujula", "Mirando", "Velocidad", "Picados", "Huecos"));
         KeyMapping menu = tecla("menu", GLFW.GLFW_KEY_RIGHT_SHIFT);
         KeyMapping ok = tecla("confirmar", GLFW.GLFW_KEY_ENTER);
         KeyMapping cancelar = tecla("cancelar", GLFW.GLFW_KEY_BACKSPACE);
         KeyMapping esp = tecla("blockesp", GLFW.GLFW_KEY_X);
         KeyMapping zoom = tecla("zoom", GLFW.GLFW_KEY_C);
         KeyMapping punto = tecla("punto", GLFW.GLFW_KEY_B);
+        KeyMapping crono = tecla("cronometro", GLFW.GLFW_KEY_V);
 
         ClientTickEvents.START_CLIENT_TICK.register(mc -> {
             if (paso == 0 || mc.player == null || mc.screen != null) return;
@@ -92,15 +94,17 @@ public class MinasMod implements ClientModInitializer {
             while (ok.consumeClick()) enter = true;
             while (cancelar.consumeClick()) borrar = true;
             while (punto.consumeClick()) marca = true;
+            while (crono.consumeClick()) Extras.crono(mc.options.keyShift.isDown());
             if (mc.level == null || mc.player == null) return;
             if (mc.level != mundo) { mundo = mc.level; zonas.forEach(Zona::olvidar); Esp.reiniciar(); }
             if (marca) marcar(mc);
             if (borrar) paso = 0;
             if (enter && paso == 1 && p1 != null) paso = 2;
-            else if (enter && paso == 2 && p2 != null) { paso = 0; mc.setScreen(new MenuMinas.Nueva()); }
+            else if (enter && paso == 2 && p2 != null) { paso = 0; abrirNueva(mc); }
             jugador(mc, zoom.isDown());
-            if (++tick % 5 == 0) escanear(mc);
-            if (tick % 20 == 0) preaviso(mc);
+            Extras.tick(mc);
+            if (++tick % 4 == 0) Minas.escanear(mc);
+            if (tick % 20 == 0) Minas.preaviso(mc);
             if (on("BlockESP")) Esp.tick(mc);
         });
 
@@ -108,7 +112,9 @@ public class MinasMod implements ClientModInitializer {
             Minecraft mc = Minecraft.getInstance();
             if (mc.player == null) return;
             try {
-                dibujar(mc);
+                Minas.dibujar(mc);
+                Extras.dibujar(mc);
+                dibujarMarcas(mc);
                 if (on("BlockESP")) Esp.dibujar();
             } catch (IllegalStateException e) {
                 avisar("Error al dibujar: " + e.getMessage());
@@ -116,7 +122,7 @@ public class MinasMod implements ClientModInitializer {
         });
 
         ClientPlayConnectionEvents.DISCONNECT.register((h, mc) -> {
-            zonas.forEach(Zona::olvidar); mundo = null; paso = 0; luz = false; alerta = null; Esp.reiniciar();
+            zonas.forEach(Zona::olvidar); mundo = null; paso = 0; luz = false; alerta = null; Esp.reiniciar(); guardar();
         });
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("contadorminas", "hud"), (g, delta) -> Hud.pintar(g));
     }
@@ -196,8 +202,6 @@ public class MinasMod implements ClientModInitializer {
 
     static String id(BlockState st) { return BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString(); }
 
-    static int total(Zona z) { return z.segundos < 0 ? z.aprendido : z.segundos; }
-
     static boolean cargada(Minecraft mc, Zona z) {
         for (int cx = Math.min(z.x1, z.x2) >> 4; cx <= Math.max(z.x1, z.x2) >> 4; cx++)
             for (int cz = Math.min(z.z1, z.z2) >> 4; cz <= Math.max(z.z1, z.z2) >> 4; cz++)
@@ -205,86 +209,7 @@ public class MinasMod implements ClientModInitializer {
         return true;
     }
 
-    // El tiempo se cuenta de una aparicion a la siguiente
-    static void escanear(Minecraft mc) {
-        boolean cambio = false;
-        long ahora = System.currentTimeMillis();
-        for (Zona z : zonas) {
-            if (!aqui(mc, z) || !cargada(mc, z)) { z.olvidar(); continue; }
-            Set<Long> hay = new HashSet<>();
-            for (BlockPos m : bloquesDe(z)) {
-                BlockState st = mc.level.getBlockState(m);
-                if (!st.isAir() && !z.ignorados.contains(id(st))) hay.add(m.asLong());
-            }
-            for (long p : z.presentes) if (!hay.contains(p)) z.falta.put(p, ahora);
-            int nuevos = 0;
-            for (long p : hay) {
-                if (z.continuo && z.presentes.contains(p)) continue;
-                boolean aparecio = z.continuo && ahora - z.falta.getOrDefault(p, 0L) > 1500;
-                Long ancla = z.anclas.get(p);
-                if (aparecio) {
-                    if (ancla != null && z.segundos == -1 && z.exactas.contains(p)) {
-                        int s = (int) Math.round((ahora - ancla) / 1000.0);
-                        if (s >= 3) { z.aprendido = s; cambio = true; }
-                    }
-                    z.exactas.add(p);
-                }
-                if (aparecio || !z.continuo) nuevos++;
-                if (aparecio || ancla == null) { z.anclas.put(p, ahora); cambio = true; }
-            }
-            z.presentes = hay;
-            z.continuo = true;
-            if (nuevos > 0) sonar(mc, z, nuevos);
-        }
-        if (cambio) guardar();
-    }
-
-    static void sonar(Minecraft mc, Zona z, int n) {
-        avisar((z.sonido == 1 ? "§6★ " : "") + "Hay bloque en " + z.nombre + " (" + n + ")");
-        if (!on("Sonido") || z.sonido == 2) return;
-        if (z.sonido == 1) mc.player.playSound(SoundEvents.PLAYER_LEVELUP, 1f, 1f);
-        else mc.player.playSound(SoundEvents.NOTE_BLOCK_PLING.value(), 1f, 1f);
-    }
-
-    // Las importantes avisan 10 s antes
-    static void preaviso(Minecraft mc) {
-        long ahora = System.currentTimeMillis();
-        for (Zona z : zonas) {
-            int t = total(z);
-            if (z.sonido != 1 || t <= 10 || !aqui(mc, z)) continue;
-            long falta = z.anclas.values().stream().mapToLong(a -> t - (ahora - a) / 1000 % t).min().orElse(t);
-            if (falta <= 10 && z.previo > 10) {
-                avisar("§6★ " + z.nombre + " en " + falta + " s");
-                if (on("Sonido")) mc.player.playSound(SoundEvents.NOTE_BLOCK_BELL.value(), 1f, 1f);
-            }
-            z.previo = falta;
-        }
-    }
-
-    static void encima(GizmoProperties g, boolean tras) { if (tras) g.setAlwaysOnTop(); }
-
-    static void dibujar(Minecraft mc) {
-        boolean tras = on("Tras paredes");
-        long ahora = System.currentTimeMillis();
-        Vec3 ojos = mc.player.getEyePosition().add(mc.player.getLookAngle());
-        for (Zona z : zonas) {
-            if (!aqui(mc, z)) continue;
-            encima(Gizmos.cuboid(AABB.encapsulatingFullBlocks(new BlockPos(z.x1, z.y1, z.z1),
-                    new BlockPos(z.x2, z.y2, z.z2)), GizmoStyle.stroke(0x80FFFFFF)), tras);
-            int total = total(z), n = 0;
-            for (var e : z.anclas.entrySet()) {
-                boolean hay = z.presentes.contains(e.getKey());
-                if (!hay && total <= 0 || n > 100) continue;
-                n++;
-                BlockPos b = BlockPos.of(e.getKey());
-                int color = !hay ? 0xFFFF8800 : z.sonido == 1 ? 0xFFFFD700 : 0xFF55FF55;
-                encima(Gizmos.cuboid(b, GizmoStyle.stroke(color, z.sonido == 1 ? 4f : 2f)), tras);
-                if (total > 0 && on("Contadores")) encima(Gizmos.billboardText(
-                        reloj(total - (ahora - e.getValue()) / 1000 % total), Vec3.atCenterOf(b),
-                        TextGizmo.Style.forColorAndCentered(color)), tras);
-                if (hay && on("Tracers")) Gizmos.line(ojos, Vec3.atCenterOf(b), color).setAlwaysOnTop();
-            }
-        }
+    static void dibujarMarcas(Minecraft mc) {
         if (on("Puntos")) for (String s : puntos(mc)) {
             BlockPos b = posPunto(s);
             double d = Math.sqrt(b.distSqr(mc.player.blockPosition()));
@@ -310,17 +235,26 @@ public class MinasMod implements ClientModInitializer {
 
     static void ignorarActual(Zona z) {
         var level = Minecraft.getInstance().level;
-        for (BlockPos m : bloquesDe(z)) {
-            BlockState st = level.getBlockState(m);
-            if (st.isAir()) continue;
-            if (!z.ignorados.contains(id(st))) z.ignorados.add(id(st));
-            z.anclas.remove(m.asLong());
+        for (BlockPos pos : bloquesDe(z)) {
+            String bloque = Minas.bloqueDe(z, level.getBlockState(pos));
+            if (!bloque.isEmpty() && !z.ignorados.contains(bloque)) z.ignorados.add(bloque);
         }
-        z.olvidar();
+        z.puntos.values().removeIf(q -> z.ignorados.contains(q.bloque));
         guardar();
     }
 
-    static void borrar(Zona z) { zonas.remove(z); guardar(); }
+    static void abrirNueva(Minecraft mc) {
+        long volumen = (long) (Math.abs(p1.getX() - p2.getX()) + 1) * (Math.abs(p1.getY() - p2.getY()) + 1)
+                * (Math.abs(p1.getZ() - p2.getZ()) + 1);
+        if (volumen > 50000) { avisar("Area demasiado grande (max 50000)"); return; }
+        Zona z = new Zona();
+        z.nombre = libre();
+        z.servidor = servidor(mc);
+        z.dimension = mc.level.dimension().identifier().toString();
+        z.x1 = p1.getX(); z.y1 = p1.getY(); z.z1 = p1.getZ();
+        z.x2 = p2.getX(); z.y2 = p2.getY(); z.z2 = p2.getZ();
+        mc.setScreen(new MenuMinas.Ficha(z, true));
+    }
 
     static String libre() {
         for (int n = 1; ; n++) {
