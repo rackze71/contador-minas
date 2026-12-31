@@ -75,6 +75,7 @@ public class MinasMod implements ClientModInitializer {
         KeyMapping zoom = tecla("zoom", GLFW.GLFW_KEY_C);
         KeyMapping punto = tecla("punto", GLFW.GLFW_KEY_B);
         KeyMapping crono = tecla("cronometro", GLFW.GLFW_KEY_V);
+        KeyMapping salio = tecla("salio ahora", GLFW.GLFW_KEY_N);
 
         ClientTickEvents.START_CLIENT_TICK.register(mc -> {
             if (paso == 0 || mc.player == null || mc.screen != null) return;
@@ -98,6 +99,7 @@ public class MinasMod implements ClientModInitializer {
             if (mc.level == null || mc.player == null) return;
             if (mc.level != mundo) { mundo = mc.level; zonas.forEach(Zona::olvidar); Esp.reiniciar(); }
             if (marca) marcar(mc);
+            while (salio.consumeClick()) Minas.sincronizar(mc);
             if (borrar) paso = 0;
             if (enter && paso == 1 && p1 != null) paso = 2;
             else if (enter && paso == 2 && p2 != null) { paso = 0; abrirNueva(mc); }
@@ -239,7 +241,7 @@ public class MinasMod implements ClientModInitializer {
             String bloque = Minas.bloqueDe(z, level.getBlockState(pos));
             if (!bloque.isEmpty() && !z.ignorados.contains(bloque)) z.ignorados.add(bloque);
         }
-        z.puntos.values().removeIf(q -> z.ignorados.contains(q.bloque));
+        z.olvidar();
         guardar();
     }
 

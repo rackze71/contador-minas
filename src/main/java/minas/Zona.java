@@ -10,27 +10,21 @@ public class Zona {
     public int sonido;         // 0 normal, 1 importante, 2 mudo
     public int modo;           // 0 auto, 1 desde que aparece, 2 desde que se pica
     public boolean soloAire;
-    public Map<Long, Punto> puntos = new HashMap<>();
-    public Map<String, List<Integer>> ciclo = new HashMap<>(), respawn = new HashMap<>();
-    public List<Integer> oleadas = new ArrayList<>();
-    public long oleada;
+    // El reloj usa la hora de la PC y se guarda: salir no lo cambia
+    public long ancla;         // momento en que salio (o se pico)
+    public boolean exacta;     // se vio ese momento o lo puso el usuario
+    public int aprendido;      // segundos medidos
+    public boolean confirmado; // dos medidas iguales
+    public boolean porPico;    // lo que detecto el modo auto
+    public int medidaCiclo, medidaPico;
 
-    transient long cargadaDesde, previo;
-    transient boolean oleadaExacta, avisada;
+    transient Map<Long, Long> vistos = new HashMap<>();
+    transient long cargadaDesde, ultima, picadoEn, previo;
+    transient int bloques;
+    transient boolean avisada, cambiada;
 
-    public static class Punto {
-        String bloque;
-        long aparecio, picado;
-        boolean disponible, exacto;            // exacto: se vio cuando aparecio
-        transient String estado, nuevo;        // "" vacio, null sin mirar
-        transient long desde;
-        transient boolean seguidoA, seguidoP;  // mirado sin cortes desde el evento
-    }
-
-    void olvidar() {
-        cargadaDesde = 0; previo = 0; oleadaExacta = false; avisada = false;
-        for (Punto p : puntos.values()) {
-            p.estado = null; p.nuevo = null; p.seguidoA = false; p.seguidoP = false;
-        }
+    void olvidar() { // nunca toca el reloj
+        vistos.clear();
+        cargadaDesde = 0; ultima = 0; picadoEn = 0; bloques = 0; avisada = false;
     }
 }

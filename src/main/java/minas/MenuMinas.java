@@ -8,6 +8,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -85,7 +89,7 @@ public class MenuMinas extends Screen {
             g.drawString(font, font.plainSubstrByWidth(b.texto().get(), b.w() - 4), b.x() + 4, b.y() + 2,
                     on || sobre ? 0xFFFFFFFF : 0xFF9A9AB0);
         }
-        g.drawCenteredString(font, "MinasClient   X: ESP  C: zoom  B: punto  V: crono", width / 2, 9, 0xFF00E5FF);
+        g.drawCenteredString(font, "MinasClient   X: ESP  C: zoom  B: punto  V: crono  N: salio", width / 2, 9, 0xFF00E5FF);
     }
 
     @Override
@@ -137,11 +141,11 @@ public class MenuMinas extends Screen {
 
     // Sirve para crear y para editar una mina
     public static class Ficha extends Screen {
-        private static final String[] MODOS = {"auto", "que aparece", "que se pica"};
+        private static final String[] MODOS = {"automatico", "que aparece", "que se pica"};
         private static final String[] AVISOS = {"normal", "IMPORTANTE", "mudo"};
         private final Zona z;
         private final boolean nueva;
-        private EditBox nombre, tiempo;
+        private EditBox nombre, tiempo, hora;
 
         public Ficha(Zona z, boolean nueva) {
             super(Component.literal("Mina"));
@@ -152,27 +156,32 @@ public class MenuMinas extends Screen {
         @Override
         protected void init() {
             int x = width / 2 - 100;
-            nombre = campo(x, 32, z.nombre);
-            tiempo = campo(x, 66, z.segundos < 0 ? "auto" : z.segundos == 0 ? "" : "" + z.segundos);
-            opcion(x, 90, () -> "Cuenta desde: " + MODOS[z.modo], () -> z.modo = (z.modo + 1) % 3);
-            opcion(x, 112, () -> "Aviso: " + AVISOS[z.sonido], () -> z.sonido = (z.sonido + 1) % 3);
-            opcion(x, 134, () -> z.soloAire ? "Vacio: solo aire" : "Vacio: aire, piedra, bedrock",
-                    () -> { z.soloAire = !z.soloAire; z.puntos.clear(); });
+            nombre = campo(x, 30, z.nombre);
+            tiempo = campo(x, 62, z.segundos < 0 ? "auto" : z.segundos == 0 ? "" : "" + z.segundos);
+            hora = campo(x, 94, "");
+            opcion(x, 118, 200, () -> "Cuenta desde: " + MODOS[z.modo], () -> z.modo = (z.modo + 1) % 3);
+            opcion(x, 140, 200, () -> "Aviso: " + AVISOS[z.sonido], () -> z.sonido = (z.sonido + 1) % 3);
+            opcion(x, 162, 200, () -> z.soloAire ? "Vacio: solo aire" : "Vacio: aire, piedra, bedrock",
+                    () -> z.soloAire = !z.soloAire);
             if (!nueva) {
-                opcion(x, 156, () -> "Ignorar lo que hay ahora", () -> MinasMod.ignorarActual(z));
-                opcion(x, 178, () -> "Reiniciar tiempos", () -> {
-                    z.puntos.clear(); z.ciclo.clear(); z.respawn.clear(); z.oleadas.clear(); z.olvidar();
+                opcion(x, 184, 98, () -> "Salio ahora", () -> {
+                    z.ancla = System.currentTimeMillis(); z.exacta = true; z.ultima = z.ancla; MinasMod.guardar();
                 });
-                opcion(x, 200, () -> "Borrar mina", () -> { MinasMod.borrar(z); onClose(); });
+                opcion(x + 102, 184, 98, () -> "Ignorar lo actual", () -> MinasMod.ignorarActual(z));
+                opcion(x, 206, 98, () -> "Borrar reloj", () -> {
+                    z.ancla = 0; z.exacta = false; z.aprendido = 0; z.confirmado = false; z.porPico = false;
+                    z.medidaCiclo = 0; z.medidaPico = 0; z.ultima = 0; MinasMod.guardar();
+                });
+                opcion(x + 102, 206, 98, () -> "Borrar mina", () -> { MinasMod.borrar(z); onClose(); });
             }
-            opcion(x, 224, () -> "GUARDAR", this::aceptar);
+            opcion(x, 232, 200, () -> "GUARDAR", this::aceptar);
         }
 
-        private void opcion(int x, int y, Supplier<String> texto, Runnable accion) {
+        private void opcion(int x, int y, int w, Supplier<String> texto, Runnable accion) {
             addRenderableWidget(Button.builder(Component.literal(texto.get()), b -> {
                 accion.run();
                 b.setMessage(Component.literal(texto.get()));
-            }).bounds(x, y, 200, 20).build());
+            }).bounds(x, y, w, 20).build());
         }
 
         private EditBox campo(int x, int y, String v) {
@@ -182,14 +191,23 @@ public class MenuMinas extends Screen {
         }
 
         private void aceptar() {
-            String t = tiempo.getValue().trim();
+            String t = tiempo.getValue().trim(), h = hora.getValue().trim();
             try {
                 String[] partes = t.split(":");
                 if (t.isEmpty()) z.segundos = 0;
                 else if (t.equalsIgnoreCase("auto")) z.segundos = -1;
                 else z.segundos = partes.length == 2
                         ? Integer.parseInt(partes[0]) * 60 + Integer.parseInt(partes[1]) : Integer.parseInt(t);
-            } catch (NumberFormatException e) { tiempo.setValue("auto"); return; }
+                if (!h.isEmpty()) {
+                    z.ancla = LocalDate.now().atTime(LocalTime.parse(h)).atZone(ZoneId.systemDefault())
+                            .toInstant().toEpochMilli();
+                    z.exacta = true;
+                    z.ultima = 0;
+                }
+            } catch (NumberFormatException | DateTimeParseException e) {
+                MinasMod.avisar("Revisa el tiempo o la hora (HH:mm:ss)");
+                return;
+            }
             if (!nombre.getValue().isBlank()) z.nombre = nombre.getValue().trim();
             if (nueva && !MinasMod.zonas.contains(z)) MinasMod.zonas.add(z);
             MinasMod.guardar();
@@ -200,8 +218,9 @@ public class MenuMinas extends Screen {
         public void render(GuiGraphics g, int mx, int my, float delta) {
             super.render(g, mx, my, delta);
             int x = width / 2 - 100;
-            g.drawString(font, "Nombre", x, 22, 0xFFFFFFFF);
-            g.drawString(font, "Tiempo: auto, segundos, m:ss o vacio", x, 55, 0xFFFFFFFF);
+            g.drawString(font, "Nombre", x, 20, 0xFFFFFFFF);
+            g.drawString(font, "Tiempo: auto, segundos, m:ss o vacio", x, 52, 0xFFFFFFFF);
+            g.drawString(font, "Salio a las (HH:mm:ss, opcional)", x, 84, 0xFFFFFFFF);
         }
 
         @Override
