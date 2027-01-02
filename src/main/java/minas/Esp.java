@@ -47,6 +47,7 @@ public class Esp {
     static void tick(Minecraft mc) {
         if (cola.isEmpty()) {
             armar(mc.player.blockPosition());
+            rango = MinasMod.ajuste("rango", 4);
             int cx = mc.player.getBlockX() >> 4, cz = mc.player.getBlockZ() >> 4;
             for (int x = -rango; x <= rango; x++)
                 for (int z = -rango; z <= rango; z++) cola.add(new int[]{cx + x, cz + z});
@@ -116,7 +117,7 @@ public class Esp {
     static void dibujar() {
         boolean tras = MinasMod.on("Tras paredes");
         for (Linea l : lineas) {
-            var g = Gizmos.line(l.a(), l.b(), l.color(), 2f);
+            var g = Gizmos.line(l.a(), l.b(), l.color(), MinasMod.ajuste("grosor", 2));
             if (tras) g.setAlwaysOnTop();
         }
     }

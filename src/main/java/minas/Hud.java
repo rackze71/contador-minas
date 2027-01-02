@@ -20,6 +20,8 @@ import static minas.MinasMod.*;
 public class Hud {
     static final Map<String, int[]> cajas = new LinkedHashMap<>(); // x, y, ancho, alto
     static boolean editando;
+    private static final Deque<Long> clics = new ArrayDeque<>();
+    private static boolean pulsado;
 
     record Fila(String texto, int color, float barra) {}
 
@@ -29,8 +31,8 @@ public class Hud {
         int[] p = cfg.hud.computeIfAbsent(id, k -> new int[]{x, y});
         int[] c = {Math.max(0, Math.min(p[0], g.guiWidth() - w)), Math.max(0, Math.min(p[1], g.guiHeight() - h)), w, h};
         cajas.put(id, c);
-        g.fill(c[0], c[1], c[0] + w, c[1] + h, 0xA00D0D16);
-        g.fillGradient(c[0], c[1], c[0] + 2, c[1] + h, 0xFF00E5FF, 0xFF7B2FF7);
+        g.fill(c[0], c[1], c[0] + w, c[1] + h, (ajuste("fondo", 160) << 24) | 0x0D0D16);
+        g.fillGradient(c[0], c[1], c[0] + 2, c[1] + h, Textos.acento(), 0xFF7B2FF7);
         return c;
     }
 
@@ -43,7 +45,7 @@ public class Hud {
         int w = font.width(titulo) + 14;
         for (Fila r : filas) w = Math.max(w, font.width(r.texto()) + 12);
         int[] c = caja(g, id, x, y, w, 16 + filas.size() * 11);
-        g.drawString(font, titulo, c[0] + 7, c[1] + 4, 0xFF00E5FF);
+        g.drawString(font, titulo, c[0] + 7, c[1] + 4, Textos.acento());
         int ly = c[1] + 15;
         for (Fila r : filas) {
             g.drawString(font, r.texto(), c[0] + 7, ly, r.color());
@@ -55,6 +57,11 @@ public class Hud {
     static void pintar(GuiGraphics g) {
         Minecraft mc = Minecraft.getInstance();
         cajas.clear();
+        boolean pulsa = mc.options.keyAttack.isDown();
+        long ya = System.currentTimeMillis();
+        if (pulsa && !pulsado) clics.add(ya);
+        pulsado = pulsa;
+        while (!clics.isEmpty() && ya - clics.peekFirst() > 1000) clics.removeFirst();
         if (mc.level == null || mc.player == null) return;
         int ancho = g.guiWidth(), alto = g.guiHeight();
         if (paso > 0) g.drawCenteredString(mc.font, "Esquina " + paso + ": clic derecho, Enter confirma, Retroceso cancela",
@@ -85,6 +92,12 @@ public class Hud {
                 .map(s -> f(nombrePunto(s) + "  " + (int) Math.sqrt(posPunto(s).distSqr(mc.player.blockPosition()))
                         + "m  " + texto(posPunto(s)))).toList());
         if (on("Armadura")) armadura(g, mc);
+        if (on("Reloj")) panel(g, "reloj", "Hora", ancho / 2 + 100, 2,
+                List.of(f(LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")))));
+        if (on("CPS")) panel(g, "cps", "CPS", 4, alto / 2, List.of(f(clics.size() + " clics/s")));
+        if (on("Botin")) panel(g, "botin", "Botin", 4, alto - 140, List.of(
+                f("Diamantes " + contar(mc, Items.DIAMOND)), f("Esmeraldas " + contar(mc, Items.EMERALD)),
+                f("Oro " + contar(mc, Items.GOLD_INGOT)), f("Netherita " + contar(mc, Items.NETHERITE_SCRAP))));
         if (on("Teclas")) teclas(g, mc);
         if (on("Brujula")) brujula(g, mc);
         if (on("Inventario")) inventario(g, mc);

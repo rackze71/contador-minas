@@ -17,57 +17,71 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 public class MenuMinas extends Screen {
-    private static final String[] TITULOS = {"Render", "Jugador", "HUD", "Info", "Menas", "Minas"};
+    private static final String[] PESTANAS = {"Render", "Jugador", "Bots", "HUD", "Info", "Menas", "Minas"};
+    private static int pestana;
     private record Btn(int x, int y, int w, Supplier<String> texto, BooleanSupplier activo) {}
     private final List<Btn> botones = new ArrayList<>();
-    private int ancho;
 
     public MenuMinas() { super(Component.literal("MinasClient")); }
 
-    private int col(int i) { return (width - ancho * 6) / 2 + i * ancho + 2; }
+    private int izq() { return width / 2 - 182; }
 
     @Override
     protected void init() {
-        ancho = Math.min(80, (width - 4) / 6);
         botones.clear();
-        toggles(0, "BlockESP", "Tras paredes", "Fullbright", "Tracers", "Contadores", "ItemESP", "Sin lluvia", "Sin temblor");
-        toggles(1, "AutoSprint", "AutoTool", "AutoRespawn", "Puntos", "Punto muerte", "Sonido");
-        toggles(2, "Info", "Modulos", "Armadura", "Teclas", "Efectos", "Contador PvP", "Alertas", "Brujula", "Inventario", "Mira");
-        toggles(3, Extras.INFO.keySet().toArray(new String[0]));
-        for (int i = 0; i < Esp.MENAS.length; i++) toggle(4, 40 + i * 14, Esp.MENAS[i][0]);
-        boton(col(0), 152, ancho - 4, () -> "Rango: " + Esp.rango, () -> false, () -> {
-            Esp.rango = Esp.rango % 8 + 2; Esp.reiniciar();
-        });
-        BlockPos mirado = MinasMod.mira(minecraft);
-        if (mirado != null) {
-            var id = BuiltInRegistries.BLOCK.getKey(minecraft.level.getBlockState(mirado).getBlock());
-            boton(col(0), 166, ancho - 4, () -> (MinasMod.on("id:" + id) ? "- " : "+ ") + id.getPath(),
-                    () -> MinasMod.on("id:" + id), () -> MinasMod.cambiar("id:" + id));
+        for (int i = 0; i < PESTANAS.length; i++) {
+            int n = i;
+            boton(izq(), 32 + i * 20, 70, () -> PESTANAS[n], () -> pestana == n, () -> { pestana = n; rebuildWidgets(); });
         }
-        boton(col(2), 184, ancho - 4, () -> "Mover HUD", () -> false, () -> minecraft.setScreen(new Editor()));
-        boton(col(5), 40, ancho - 4, () -> "+ Area", () -> false, () -> {
-            MinasMod.p1 = null; MinasMod.p2 = null; MinasMod.paso = 1; onClose();
-        });
-        int y = 58;
-        for (Zona z : MinasMod.zonas) {
-            if (!MinasMod.aqui(minecraft, z) || y > height - 18) continue;
-            boton(col(5), y, ancho - 4, () -> z.nombre, () -> z.sonido == 1,
-                    () -> minecraft.setScreen(new Ficha(z, false)));
-            y += 14;
+        switch (pestana) {
+            case 0 -> {
+                lista("BlockESP", "Tras paredes", "Fullbright", "Tracers", "Contadores", "ItemESP",
+                        "Sin lluvia", "Sin temblor", "Zoom");
+                BlockPos mirado = MinasMod.mira(minecraft);
+                if (mirado != null) {
+                    var id = BuiltInRegistries.BLOCK.getKey(minecraft.level.getBlockState(mirado).getBlock());
+                    boton(izq() + 78, 136, 284, () -> (MinasMod.on("id:" + id) ? "Quitar del ESP: " : "Agregar al ESP: ")
+                            + id.getPath(), () -> MinasMod.on("id:" + id), () -> MinasMod.cambiar("id:" + id));
+                }
+            }
+            case 1 -> lista("AutoSprint", "AutoTool", "AutoRespawn", "Puntos", "Punto muerte", "Sonido");
+            case 2 -> lista("AntiAFK", "AutoTrade", "Librero", "AutoComer", "AutoCaminar", "AutoPesca",
+                    "Recargar", "AvisoHerramienta");
+            case 3 -> {
+                lista("Info", "Modulos", "Armadura", "Teclas", "Efectos", "Contador PvP", "Alertas", "Brujula",
+                        "Inventario", "Mira", "Botin", "Reloj", "CPS");
+                boton(izq() + 78, 196, 140, () -> "Mover HUD", () -> false, () -> minecraft.setScreen(new Editor()));
+            }
+            case 4 -> lista(Extras.INFO.keySet().toArray(new String[0]));
+            case 5 -> lista(Arrays.stream(Esp.MENAS).map(x -> x[0]).toArray(String[]::new));
+            default -> {
+                boton(izq() + 78, 32, 140, () -> "+ Nueva area", () -> false, () -> {
+                    MinasMod.p1 = null; MinasMod.p2 = null; MinasMod.paso = 1; onClose();
+                });
+                int i = 0;
+                for (Zona z : MinasMod.zonas) {
+                    if (!MinasMod.aqui(minecraft, z) || i > 15) continue;
+                    boton(izq() + 78 + (i % 2) * 144, 52 + (i / 2) * 19, 140, () -> z.nombre,
+                            () -> z.sonido == 1, () -> minecraft.setScreen(new Ficha(z, false)));
+                    i++;
+                }
+            }
         }
     }
 
-    private void toggles(int c, String... n) {
-        for (int i = 0; i < n.length; i++) toggle(c, 40 + i * 14, n[i]);
+    // Cuadro de la izquierda: activa. Nombre: detalles y ajustes
+    private void lista(String... n) {
+        for (int i = 0; i < n.length; i++) {
+            String modulo = n[i];
+            int x = izq() + 78 + (i % 2) * 144, y = 32 + (i / 2) * 19;
+            boton(x, y, 16, () -> MinasMod.on(modulo) ? "✔" : "", () -> MinasMod.on(modulo),
+                    () -> MinasMod.cambiar(modulo));
+            boton(x + 18, y, 122, () -> modulo, () -> false, () -> minecraft.setScreen(new Detalle(modulo)));
+        }
     }
 
-    private void toggle(int c, int y, String n) {
-        boton(col(c), y, ancho - 4, () -> n, () -> MinasMod.on(n), () -> MinasMod.cambiar(n));
-    }
-
-    // Boton invisible para el clic; el dibujo es propio
     private void boton(int x, int y, int w, Supplier<String> texto, BooleanSupplier activo, Runnable accion) {
-        Button b = Button.builder(Component.empty(), k -> accion.run()).bounds(x, y, w, 13).build();
+        Button b = Button.builder(Component.empty(), k -> accion.run()).bounds(x, y, w, 17).build();
         b.setAlpha(0);
         addRenderableWidget(b);
         botones.add(new Btn(x, y, w, texto, activo));
@@ -76,24 +90,78 @@ public class MenuMinas extends Screen {
     @Override
     public void render(GuiGraphics g, int mx, int my, float delta) {
         super.render(g, mx, my, delta);
-        for (int i = 0; i < TITULOS.length; i++) {
-            g.fill(col(i) - 2, 22, col(i) + ancho - 3, height - 4, 0xC00D0D16);
-            g.fillGradient(col(i) - 2, 22, col(i) + ancho - 3, 37, 0xFF00B4D8, 0xFF5A189A);
-            g.drawCenteredString(font, TITULOS[i], col(i) + ancho / 2 - 2, 26, 0xFFFFFFFF);
-        }
+        g.fill(izq() - 6, 10, izq() + 370, 222, 0xE00D0D16);
+        g.fillGradient(izq() - 6, 10, izq() + 370, 26, 0xFF00B4D8, 0xFF5A189A);
+        g.drawString(font, "MinasClient  -  clic en el nombre: detalles", izq(), 14, 0xFFFFFFFF);
         for (Btn b : botones) {
             boolean on = b.activo().getAsBoolean();
-            boolean sobre = mx >= b.x() && mx < b.x() + b.w() && my >= b.y() && my < b.y() + 13;
-            g.fill(b.x(), b.y(), b.x() + b.w(), b.y() + 13, on ? 0xFF0A6C7D : sobre ? 0xFF3A3A55 : 0xFF20202D);
-            if (on) g.fill(b.x(), b.y(), b.x() + 2, b.y() + 13, 0xFF00E5FF);
-            g.drawString(font, font.plainSubstrByWidth(b.texto().get(), b.w() - 4), b.x() + 4, b.y() + 2,
-                    on || sobre ? 0xFFFFFFFF : 0xFF9A9AB0);
+            boolean sobre = mx >= b.x() && mx < b.x() + b.w() && my >= b.y() && my < b.y() + 17;
+            g.fill(b.x(), b.y(), b.x() + b.w(), b.y() + 17, on ? 0xFF0A6C7D : sobre ? 0xFF3A3A55 : 0xFF20202D);
+            if (on) g.fill(b.x(), b.y(), b.x() + 2, b.y() + 17, Textos.acento());
+            g.drawString(font, font.plainSubstrByWidth(b.texto().get(), b.w() - 4), b.x() + 5, b.y() + 5,
+                    on || sobre ? 0xFFFFFFFF : 0xFFB0B0C4);
         }
-        g.drawCenteredString(font, "MinasClient   X: ESP  C: zoom  B: punto  V: crono  N: salio", width / 2, 9, 0xFF00E5FF);
+        g.drawString(font, "X: ESP   C: zoom   B: punto   V: crono   N: salio ahora", izq(), 213, 0xFF8888AA);
     }
 
     @Override
     public boolean isPauseScreen() { return false; }
+
+    public static class Detalle extends Screen {
+        private final String modulo;
+
+        public Detalle(String modulo) {
+            super(Component.literal(modulo));
+            this.modulo = modulo;
+        }
+
+        private List<Textos.Ajuste> propios() {
+            return Textos.AJUSTES.stream().filter(a -> a.modulo().equals(modulo)).toList();
+        }
+
+        @Override
+        protected void init() {
+            int x = width / 2 - 110;
+            addRenderableWidget(Button.builder(estado(), b -> { MinasMod.cambiar(modulo); b.setMessage(estado()); })
+                    .bounds(x, 50, 220, 20).build());
+            int y = 78;
+            for (var a : propios()) {
+                addRenderableWidget(Button.builder(Component.literal("-"), b -> mover(a, -a.paso()))
+                        .bounds(x, y, 20, 20).build());
+                addRenderableWidget(Button.builder(Component.literal("+"), b -> mover(a, a.paso()))
+                        .bounds(x + 200, y, 20, 20).build());
+                y += 24;
+            }
+            addRenderableWidget(Button.builder(Component.literal("Volver"), b -> minecraft.setScreen(new MenuMinas()))
+                    .bounds(x, y + 6, 220, 20).build());
+        }
+
+        private Component estado() { return Component.literal(MinasMod.on(modulo) ? "§aActivado" : "§7Desactivado"); }
+
+        private void mover(Textos.Ajuste a, int d) {
+            int v = Math.max(a.min(), Math.min(a.max(), MinasMod.ajuste(a.clave(), a.def()) + d));
+            MinasMod.cfg.ajustes.put(a.clave(), v);
+            Esp.reiniciar();
+            MinasMod.guardar();
+        }
+
+        @Override
+        public void render(GuiGraphics g, int mx, int my, float delta) {
+            super.render(g, mx, my, delta);
+            g.drawCenteredString(font, modulo, width / 2, 16, Textos.acento());
+            g.drawCenteredString(font, Textos.DESC.getOrDefault(modulo, "Dato en el panel de info"), width / 2, 32, 0xFFCCCCDD);
+            int y = 84;
+            for (var a : propios()) {
+                int v = MinasMod.ajuste(a.clave(), a.def());
+                String valor = a.opciones() == null ? "" + v : a.opciones()[v];
+                g.drawCenteredString(font, a.nombre() + ": " + valor, width / 2, y, 0xFFFFFFFF);
+                y += 24;
+            }
+        }
+
+        @Override
+        public boolean isPauseScreen() { return false; }
+    }
 
     public static class Editor extends Screen {
         private String agarrado;
@@ -174,7 +242,16 @@ public class MenuMinas extends Screen {
                 });
                 opcion(x + 102, 206, 98, () -> "Borrar mina", () -> { MinasMod.borrar(z); onClose(); });
             }
-            opcion(x, 232, 200, () -> "GUARDAR", this::aceptar);
+            if (!nueva) {
+                int[] saltos = {-10, -1, 1, 10};
+                for (int i = 0; i < 4; i++) {
+                    int d = saltos[i];
+                    opcion(x + i * 51, 228, 47, () -> (d > 0 ? "+" : "") + d + "s", () -> {
+                        z.ancla += d * 1000L; MinasMod.guardar();
+                    });
+                }
+            }
+            opcion(x, 250, 200, () -> "GUARDAR", this::aceptar);
         }
 
         private void opcion(int x, int y, int w, Supplier<String> texto, Runnable accion) {

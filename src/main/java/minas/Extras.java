@@ -91,6 +91,30 @@ public class Extras {
             p.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 1f, 1f);
         }
         lleno = ahoraLleno;
+        afk(mc);
+        Bots.tick(mc);
+    }
+
+    private static int quieto;
+    private static boolean girando;
+    private static float giroAntes;
+
+    // Tras 60 s sin tocar nada camina en circulo; cualquier tecla lo detiene
+    private static void afk(Minecraft mc) {
+        var o = mc.options;
+        var p = mc.player;
+        boolean tocado = mc.screen != null || o.keyDown.isDown() || o.keyLeft.isDown() || o.keyRight.isDown()
+                || o.keyJump.isDown() || o.keyAttack.isDown() || o.keyUse.isDown()
+                || !girando && (o.keyUp.isDown() || p.getYRot() != giroAntes);
+        if (!on("AntiAFK") || tocado) {
+            if (girando) { o.keyUp.setDown(false); girando = false; }
+            quieto = 0;
+        } else if (++quieto >= 20 * ajuste("afkSeg", 60)) {
+            girando = true;
+            o.keyUp.setDown(true);
+            p.setYRot(p.getYRot() + ajuste("afkGiro", 6));
+        }
+        giroAntes = p.getYRot();
     }
 
     static void crono(boolean reiniciar) {

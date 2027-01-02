@@ -41,6 +41,7 @@ public class MinasMod implements ClientModInitializer {
                 "Sonido", "Teclas", "Efectos", "Contador PvP", "Alertas", "Puntos", "Punto muerte",
                 "Diamante", "Esmeralda", "Oro", "Hierro", "Redstone", "Lapis", "Cobre", "Debris"));
         Map<String, int[]> hud = new HashMap<>();
+        Map<String, Integer> ajustes = new HashMap<>();
     }
     static Config cfg = new Config();
     static List<Zona> zonas = new ArrayList<>();
@@ -50,6 +51,8 @@ public class MinasMod implements ClientModInitializer {
     static String alerta;
     private static Object mundo;
     private int tick;
+
+    static int ajuste(String k, int def) { return cfg.ajustes.getOrDefault(k, def); }
 
     static boolean on(String m) { return cfg.activos.contains(m); }
 
@@ -68,6 +71,7 @@ public class MinasMod implements ClientModInitializer {
     public void onInitializeClient() {
         cargar();
         if (cfg.activos.add("v4")) cfg.activos.addAll(List.of("Brujula", "Mirando", "Velocidad", "Picados", "Huecos"));
+        if (cfg.activos.add("v8")) cfg.activos.addAll(List.of("Zoom", "CPS", "Reloj"));
         KeyMapping menu = tecla("menu", GLFW.GLFW_KEY_RIGHT_SHIFT);
         KeyMapping ok = tecla("confirmar", GLFW.GLFW_KEY_ENTER);
         KeyMapping cancelar = tecla("cancelar", GLFW.GLFW_KEY_BACKSPACE);
@@ -131,7 +135,7 @@ public class MinasMod implements ClientModInitializer {
 
     static void jugador(Minecraft mc, boolean zoom) {
         var p = mc.player;
-        if (zoom && fovNormal == 0) { fovNormal = mc.options.fov().get(); mc.options.fov().set(30); }
+        if (zoom && on("Zoom") && fovNormal == 0) { fovNormal = mc.options.fov().get(); mc.options.fov().set(ajuste("zoom", 30)); }
         else if (!zoom && fovNormal != 0) { mc.options.fov().set(fovNormal); fovNormal = 0; }
         if (on("Fullbright")) {
             var e = p.getEffect(MobEffects.NIGHT_VISION);
@@ -167,7 +171,7 @@ public class MinasMod implements ClientModInitializer {
 
     static String peligro(Minecraft mc) {
         float vida = mc.player.getHealth();
-        if (vida > 0 && vida <= 8) return "¡VIDA BAJA!";
+        if (vida > 0 && vida <= ajuste("vida", 8)) return "¡VIDA BAJA!";
         for (EquipmentSlot s : ARMADURA) {
             ItemStack it = mc.player.getItemBySlot(s);
             if (it.isDamageableItem() && it.getDamageValue() > it.getMaxDamage() * 0.9) return "¡ARMADURA POR ROMPERSE!";
